@@ -14,7 +14,7 @@ import * as path from "node:path";
 import * as tls from "node:tls";
 import * as zlib from "node:zlib";
 
-import { getSetting, getStateDir, getWakatimeDir, isWindows } from "./config.js";
+import { getChildEnv, getSetting, getStateDir, getWakatimeDir, isWindows } from "./config.js";
 import { log, logException } from "./logger.js";
 import { VERSION } from "./version.js";
 
@@ -39,7 +39,7 @@ interface JsonResponse {
 
 function execFile(file: string, args: string[], options: { timeout?: number } = {}): Promise<ExecResult> {
   return new Promise((resolve, reject) => {
-    execFileCallback(file, args, { windowsHide: true, timeout: options.timeout }, (error, stdout, stderr) => {
+    execFileCallback(file, args, { windowsHide: true, timeout: options.timeout, env: getChildEnv() }, (error, stdout, stderr) => {
       if (error) {
         const enriched = error as Error & { stdout?: string; stderr?: string };
         enriched.stdout = stdout ?? "";

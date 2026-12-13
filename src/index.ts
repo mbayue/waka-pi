@@ -4,7 +4,7 @@
 
 import * as fs from "node:fs";
 import { ensureWakatimeCli, findInstalledCli, getCliLocation, getCurrentCliVersion, getTodaySummary, getTodayTime } from "./cli.js";
-import { getConfigFile, getHomeDirectory, getLogFile, isApiKeyConfigured } from "./config.js";
+import { formatApiKeyStatus, getConfigFile, getHomeDirectory, getLogFile, isApiKeyConfigured } from "./config.js";
 import { log, logException } from "./logger.js";
 import { extractFilePath, isFileEditTool, sendFileHeartbeat, triggerSync } from "./sync.js";
 import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "./types.js";
@@ -50,7 +50,7 @@ async function handleStatusCommand(ctx: ExtensionContext, agentName: string): Pr
       `waka-pi/${VERSION} · running on ${agentName}`,
       `today's coding: ${todayTime}`,
       `wakatime-cli: ${cliVersion} (${cliPath})`,
-      `api_key: ${isApiKeyConfigured() ? "configured" : `missing — add it to ${getConfigFile()}`}`,
+      `api_key: ${formatApiKeyStatus()}`,
       `wakatime home: ${getHomeDirectory()}`,
       `log: ${getLogFile()}`,
     ].join("\n"),
@@ -69,7 +69,7 @@ export default function wakaExtension(pi: ExtensionAPI): void {
 
     if (!apiKeyWarned && !isApiKeyConfigured()) {
       apiKeyWarned = true;
-      log("WARN", `No api_key configured in ${getConfigFile()}. Get one at https://wakatime.com/settings/api-key`);
+      log("WARN", `No api_key or api_key_vault_cmd configured in ${getConfigFile()} (or WAKATIME_API_KEY env var). Get one at https://wakatime.com/settings/api-key`);
     }
   });
 

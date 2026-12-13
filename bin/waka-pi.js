@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { ensureWakatimeCli, findInstalledCli, getCliLocation, getCurrentCliVersion, getTodaySummary, getTodayTime } from "../dist/cli.js";
-import { getConfigFile, getHomeDirectory, getLogFile, isApiKeyConfigured } from "../dist/config.js";
+import { formatApiKeyStatus, getConfigFile, getHomeDirectory, getLogFile } from "../dist/config.js";
 import { logException } from "../dist/logger.js";
 import { triggerSync } from "../dist/sync.js";
 import { VERSION } from "../dist/version.js";
@@ -69,7 +69,7 @@ Usage:
       console.log(`waka-pi:       v${VERSION}`);
       console.log(`today:         ${todayTime}`);
       console.log(`wakatime-cli:  ${cliVer} (${cliPath})`);
-      console.log(`api_key:       ${isApiKeyConfigured() ? "configured" : `missing — configure in ${getConfigFile()}`}`);
+      console.log(`api_key:       ${formatApiKeyStatus()}`);
       console.log(`wakatime home: ${getHomeDirectory()}`);
       console.log(`log file:      ${getLogFile()}`);
       return;

@@ -84,8 +84,67 @@ export function isDebugEnabled(): boolean {
   return getSetting("settings", "debug")?.toLowerCase() === "true";
 }
 
+export type ApiKeySource = "api_key" | "api_key_vault_cmd" | "WAKATIME_API_KEY";
+
+/**
+ * Determine which API key source is configured using wakatime-cli precedence:
+ * 1. settings.api_key / settings.apikey
+ * 2. settings.api_key_vault_cmd
+ * 3. WAKATIME_API_KEY environment variable
+ */
+export function detectApiKeySource(
+  content?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): ApiKeySource | undefined {
+  if (content !== undefined) {
+    const directKey =
+      parseSetting(content, "settings", "api_key")?.trim() ||
+      parseSetting(content, "settings", "apikey")?.trim();
+    if (directKey) return "api_key";
+
+    const vaultCmd = parseSetting(content, "settings", "api_key_vault_cmd")?.trim();
+    if (vaultCmd) return "api_key_vault_cmd";
+  }
+
+  if (env.WAKATIME_API_KEY?.trim()) {
+    return "WAKATIME_API_KEY";
+  }
+
+  return undefined;
+}
+
+export function getApiKeySource(): ApiKeySource | undefined {
+  let content: string | undefined;
+  try {
+    const configPath = getConfigFile();
+    if (fs.existsSync(configPath)) {
+      content = fs.readFileSync(configPath, "utf-8");
+    }
+  } catch {
+    // Ignore config read errors and fall back to env var check
+  }
+  return detectApiKeySource(content, process.env);
+}
+
 export function isApiKeyConfigured(): boolean {
-  return Boolean(getSetting("settings", "api_key"));
+  return Boolean(getApiKeySource());
+}
+
+export function formatApiKeyStatus(
+  source?: ApiKeySource,
+  configPath: string = getConfigFile(),
+): string {
+  const resolvedSource = arguments.length === 0 ? getApiKeySource() : source;
+  switch (resolvedSource) {
+    case "api_key":
+      return "configured";
+    case "api_key_vault_cmd":
+      return "configured (via api_key_vault_cmd)";
+    case "WAKATIME_API_KEY":
+      return "configured (via WAKATIME_API_KEY)";
+    default:
+      return `missing — add api_key or api_key_vault_cmd to ${configPath}`;
+  }
 }
 
 /**

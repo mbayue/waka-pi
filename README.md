@@ -86,6 +86,8 @@ Add your [WakaTime API key](https://wakatime.com/api-key) to `~/.wakatime.cfg` (
 api_key = your-api-key
 ```
 
+You can also use `api_key_vault_cmd` (for example, `api_key_vault_cmd = pass show wakatime/api-key`) or set the `WAKATIME_API_KEY` environment variable, matching `wakatime-cli`.
+
 The plugin automatically manages and downloads `wakatime-cli` into `~/.wakatime/`. No global npm install or manual binary setup is required.
 
 ---
