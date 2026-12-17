@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import * as path from "node:path";
 import test from "node:test";
-import { extractFilePath, isFileEditTool, getUserAgent } from "../src/sync.js";
+import {
+  buildBackgroundSpawnOptions,
+  extractFilePath,
+  getUserAgent,
+  isFileEditTool,
+  shouldWaitOnShutdown,
+  spawnAndWaitWithTimeout,
+} from "../src/sync.js";
 
 test("isFileEditTool correctly detects file modifying tools", () => {
   assert.equal(isFileEditTool("write"), true);
@@ -32,4 +39,68 @@ test("extractFilePath handles multiple argument shapes", () => {
 test("getUserAgent formats editor name and plugin version", () => {
   assert.match(getUserAgent("omp"), /^omp\/[^\s]+ waka-pi\/1\.\d+\.\d+/);
   assert.match(getUserAgent("pi"), /^pi\/[^\s]+ waka-pi\/1\.\d+\.\d+/);
+});
+
+test("buildBackgroundSpawnOptions disables detached on Windows to avoid console flash", () => {
+  const env = { TEST_VAR: "1" };
+  const winOpts = buildBackgroundSpawnOptions(env, "win32");
+  assert.equal(winOpts.detached, false);
+  assert.equal(winOpts.windowsHide, true);
+  assert.equal(winOpts.stdio, "ignore");
+  assert.deepEqual(winOpts.env, env);
+
+  for (const platform of ["linux", "darwin"] as const) {
+    const unixOpts = buildBackgroundSpawnOptions(env, platform);
+    assert.equal(unixOpts.detached, true);
+    assert.equal(unixOpts.windowsHide, true);
+    assert.equal(unixOpts.stdio, "ignore");
+    assert.deepEqual(unixOpts.env, env);
+  }
+});
+
+test("shouldWaitOnShutdown waits only on Windows quit or omitted reason", () => {
+  assert.equal(shouldWaitOnShutdown("quit", "win32"), true);
+  assert.equal(shouldWaitOnShutdown(undefined, "win32"), true);
+  assert.equal(shouldWaitOnShutdown("reload", "win32"), false);
+  assert.equal(shouldWaitOnShutdown("new", "win32"), false);
+  assert.equal(shouldWaitOnShutdown("resume", "win32"), false);
+  assert.equal(shouldWaitOnShutdown("fork", "win32"), false);
+
+  assert.equal(shouldWaitOnShutdown("quit", "linux"), false);
+  assert.equal(shouldWaitOnShutdown(undefined, "darwin"), false);
+});
+
+test("spawnAndWaitWithTimeout resolves when fast child exits", async () => {
+  const start = Date.now();
+  const ok = await spawnAndWaitWithTimeout(
+    process.execPath,
+    ["-e", "process.exit(0)"],
+    2_000,
+    buildBackgroundSpawnOptions(process.env),
+  );
+  assert.equal(ok, true);
+  assert.ok(Date.now() - start < 1_500);
+});
+
+test("spawnAndWaitWithTimeout unrefs and resolves promptly on timeout", async () => {
+  const start = Date.now();
+  const ok = await spawnAndWaitWithTimeout(
+    process.execPath,
+    ["-e", "setTimeout(() => {}, 1000)"],
+    100,
+    buildBackgroundSpawnOptions(process.env),
+  );
+  const elapsed = Date.now() - start;
+  assert.equal(ok, true);
+  assert.ok(elapsed < 800, `Expected timeout around 100ms, got ${elapsed}ms`);
+});
+
+test("spawnAndWaitWithTimeout handles missing executable without rejecting", async () => {
+  const ok = await spawnAndWaitWithTimeout(
+    "waka-pi-nonexistent-binary-12345",
+    [],
+    500,
+    buildBackgroundSpawnOptions(process.env),
+  );
+  assert.equal(ok, true);
 });

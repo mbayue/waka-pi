@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import { ensureWakatimeCli, findInstalledCli, getCliLocation, getCurrentCliVersion, getTodaySummary, getTodayTime } from "./cli.js";
 import { formatApiKeyStatus, getConfigFile, getHomeDirectory, getLogFile, isApiKeyConfigured } from "./config.js";
 import { log, logException } from "./logger.js";
-import { extractFilePath, isFileEditTool, sendFileHeartbeat, triggerSync } from "./sync.js";
+import { extractFilePath, isFileEditTool, sendFileHeartbeat, triggerShutdownSync, triggerSync } from "./sync.js";
 import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "./types.js";
 import { VERSION } from "./version.js";
 
@@ -91,9 +91,9 @@ export default function wakaExtension(pi: ExtensionAPI): void {
     }
   });
 
-  // 4. Session shutdown: final flush sync (detached so child survives exit)
-  pi.on("session_shutdown", (_event, ctx) => {
-    triggerSync(ctx.cwd, true, agentName, true);
+  // 4. Session shutdown: final flush sync
+  pi.on("session_shutdown", (event, ctx) => {
+    return triggerShutdownSync(ctx.cwd, agentName, event?.reason);
   });
 
   // 5. Slash command /wakatime
