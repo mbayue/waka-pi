@@ -1,6 +1,6 @@
 {
   "name": "waka-pi",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "WakaTime plugin for Pi and Oh-My-Pi coding agents",
   "type": "module",
   "main": "./dist/index.js",
@@ -31,10 +31,13 @@
   "bugs": {
     "url": "https://github.com/mbayue/waka-pi/issues"
   },
+  "engines": {
+    "node": ">=18.0.0"
+  },
   "files": [
-    "dist",
-    "src",
-    "assets",
+    "dist/**/*.js",
+    "dist/**/*.d.ts",
+    "bin",
     "README.md",
     "LICENSE"
   ],

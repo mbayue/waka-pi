@@ -8,6 +8,7 @@ import { formatApiKeyStatus, getConfigFile, getHomeDirectory, getLogFile, isApiK
 import { log, logException } from "./logger.js";
 import { extractFilePath, isFileEditTool, sendFileHeartbeat, triggerShutdownSync, triggerSync } from "./sync.js";
 import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "./types.js";
+import { checkForPluginUpdate, formatUpdateNotice, getUpgradeHint } from "./update.js";
 import { VERSION } from "./version.js";
 
 let apiKeyWarned = false;
@@ -34,6 +35,8 @@ async function handleStatusCommand(ctx: ExtensionContext, agentName: string): Pr
   let cliVersion = "not installed";
   let todayTime = "unavailable";
 
+  const updatePromise = checkForPluginUpdate().catch(() => undefined);
+
   if (installed) {
     try {
       cliVersion = (await getCurrentCliVersion(cliPath)) || "unknown";
@@ -43,11 +46,16 @@ async function handleStatusCommand(ctx: ExtensionContext, agentName: string): Pr
     }
   }
 
+  const updateInfo = await updatePromise;
+
   log("INFO", `Status checked via /wakatime status`);
   notify(
     ctx,
     [
       `waka-pi/${VERSION} · running on ${agentName}`,
+      ...(updateInfo?.updateAvailable
+        ? [`update: v${updateInfo.latestVersion} available — run ${getUpgradeHint(agentName)}`]
+        : []),
       `today's coding: ${todayTime}`,
       `wakatime-cli: ${cliVersion} (${cliPath})`,
       `api_key: ${formatApiKeyStatus()}`,
@@ -59,13 +67,27 @@ async function handleStatusCommand(ctx: ExtensionContext, agentName: string): Pr
 
 export default function wakaExtension(pi: ExtensionAPI): void {
   const agentName = detectAgentName();
+  let updateNotified = false;
+  let sessionGeneration = 0;
   log("INFO", `Initializing waka-pi v${VERSION} for ${agentName}`);
 
   // 1. Session start: ensure CLI is installed, check for updates in background
-  pi.on("session_start", () => {
+  pi.on("session_start", (_event, ctx) => {
     void ensureWakatimeCli({ checkLatest: true }).catch((error) => {
       logException("WARN", error);
     });
+
+    const currentGeneration = sessionGeneration;
+    void checkForPluginUpdate()
+      .then((info) => {
+        if (currentGeneration === sessionGeneration && info?.updateAvailable && !updateNotified) {
+          updateNotified = true;
+          notify(ctx, formatUpdateNotice(info, agentName));
+        }
+      })
+      .catch((error) => {
+        logException("DEBUG", error);
+      });
 
     if (!apiKeyWarned && !isApiKeyConfigured()) {
       apiKeyWarned = true;
@@ -93,6 +115,8 @@ export default function wakaExtension(pi: ExtensionAPI): void {
 
   // 4. Session shutdown: final flush sync
   pi.on("session_shutdown", (event, ctx) => {
+    sessionGeneration += 1;
+    updateNotified = false;
     return triggerShutdownSync(ctx.cwd, agentName, event?.reason);
   });
 

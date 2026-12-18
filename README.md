@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://wakatime.com">
-    <img src="assets/wakatime-logo.svg" alt="WakaTime Logo" width="120" />
+    <img src="https://raw.githubusercontent.com/mbayue/waka-pi/main/assets/wakatime-logo.svg" alt="WakaTime Logo" width="120" />
   </a>
 </p>
 
@@ -146,6 +146,7 @@ Standard `~/.wakatime.cfg` settings are respected:
 - **Proxy**: Set `proxy = https://user:pass@proxy.corp:8080`.
 - **Self-signed certificates**: Set `no_ssl_verify = true` under `[settings]`.
 - **Alternate home directory**: Set the `WAKATIME_HOME` environment variable to use an alternate root containing `.wakatime.cfg` and `.wakatime/`.
+- **Disable plugin update checks**: Set `WAKA_PI_NO_UPDATE_CHECK=1` (or `true`) in your environment or add `check_updates = false` under `[waka-pi]` in `~/.wakatime.cfg`.
 
 ### Log Locations:
 - **Plugin logs**: `~/.wakatime/waka-pi.log`

@@ -70,13 +70,17 @@ export function architecture(): string {
   return mapArchitecture(os.arch());
 }
 
+function parseVersionParts(version: string): number[] {
+  return String(version)
+    .trim()
+    .replace(/^v/i, "")
+    .split(/[.-]/)
+    .map((part) => Number.parseInt(part, 10) || 0);
+}
+
 export function compareVersions(left: string, right: string): number {
-  const leftParts = String(left)
-    .split(/[.-]/)
-    .map((part) => Number.parseInt(part, 10) || 0);
-  const rightParts = String(right)
-    .split(/[.-]/)
-    .map((part) => Number.parseInt(part, 10) || 0);
+  const leftParts = parseVersionParts(left);
+  const rightParts = parseVersionParts(right);
   const length = Math.max(leftParts.length, rightParts.length);
   for (let i = 0; i < length; i++) {
     if ((leftParts[i] ?? 0) < (rightParts[i] ?? 0)) return -1;
@@ -379,33 +383,86 @@ async function downloadToFile(url: string, outputFile: string): Promise<void> {
   });
 }
 
-async function getJson(url: string): Promise<JsonResponse> {
-  const response = await requestWithRedirects(url);
-  const chunks: Buffer[] = [];
-  for await (const chunk of response) {
-    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
-  }
-  const bodyText = Buffer.concat(chunks).toString("utf-8");
-  return {
-    statusCode: response.statusCode ?? 0,
-    body: bodyText ? (JSON.parse(bodyText) as Record<string, unknown>) : {},
-  };
+function getAbortError(signal: AbortSignal): Error {
+  return signal.reason instanceof Error ? signal.reason : new Error("Request timed out");
 }
 
-async function requestWithRedirects(url: string, redirectsLeft = 5): Promise<http.IncomingMessage> {
-  const response = await sendRequest(url);
+export async function getJson(url: string, timeoutMs?: number): Promise<JsonResponse> {
+  const controller = timeoutMs && timeoutMs > 0 ? new AbortController() : undefined;
+  const timer =
+    controller && timeoutMs
+      ? setTimeout(() => controller.abort(new Error(`Request timed out after ${timeoutMs}ms`)), timeoutMs)
+      : undefined;
+  timer?.unref?.();
+
+  try {
+    const signal = controller?.signal;
+    const response = await requestWithRedirects(url, 5, signal);
+    if (signal?.aborted) {
+      const err = getAbortError(signal);
+      response.destroy(err);
+      throw err;
+    }
+
+    const onAbort = () => {
+      if (signal) {
+        response.destroy(getAbortError(signal));
+      }
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    const chunks: Buffer[] = [];
+    try {
+      for await (const chunk of response) {
+        chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+      }
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
+
+    const bodyText = Buffer.concat(chunks).toString("utf-8");
+    return {
+      statusCode: response.statusCode ?? 0,
+      body: bodyText ? (JSON.parse(bodyText) as Record<string, unknown>) : {},
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function requestWithRedirects(
+  url: string,
+  redirectsLeft = 5,
+  signal?: AbortSignal,
+): Promise<http.IncomingMessage> {
+  if (signal?.aborted) throw getAbortError(signal);
+
+  const response = await sendRequest(url, signal);
   const statusCode = response.statusCode ?? 0;
   const location = response.headers.location;
 
   if (statusCode >= 300 && statusCode < 400 && location && redirectsLeft > 0) {
     response.resume();
-    return requestWithRedirects(new URL(location, url).toString(), redirectsLeft - 1);
+    return requestWithRedirects(new URL(location, url).toString(), redirectsLeft - 1, signal);
   }
 
   return response;
 }
 
-async function sendRequest(url: string): Promise<http.IncomingMessage> {
+function finalizeRequest(
+  request: http.ClientRequest,
+  reject: (err: unknown) => void,
+  signal?: AbortSignal,
+): void {
+  request.once("error", (err) => {
+    reject(signal?.aborted ? getAbortError(signal) : err);
+  });
+  request.end();
+}
+
+async function sendRequest(url: string, signal?: AbortSignal): Promise<http.IncomingMessage> {
+  if (signal?.aborted) throw getAbortError(signal);
+
   const targetUrl = new URL(url);
   const proxy = getSetting("settings", "proxy");
   const proxyUrl = proxy ? new URL(proxy) : undefined;
@@ -414,14 +471,21 @@ async function sendRequest(url: string): Promise<http.IncomingMessage> {
   const headers: Record<string, string> = { "User-Agent": `waka-pi/${VERSION}` };
 
   if (proxyUrl && targetUrl.protocol === "https:") {
-    const tunnel = await createProxyTunnel(proxyUrl, targetUrl, rejectUnauthorized);
+    const tunnel = await createProxyTunnel(proxyUrl, targetUrl, rejectUnauthorized, signal);
+    if (signal?.aborted) {
+      tunnel.destroy();
+      throw getAbortError(signal);
+    }
+
     const secureSocket = tls.connect({
       socket: tunnel,
       servername: targetUrl.hostname,
       rejectUnauthorized,
     });
     return new Promise((resolve, reject) => {
-      secureSocket.once("error", reject);
+      secureSocket.once("error", (err) => {
+        reject(signal?.aborted ? getAbortError(signal) : err);
+      });
       const request = https.request(
         {
           host: targetUrl.hostname,
@@ -430,12 +494,12 @@ async function sendRequest(url: string): Promise<http.IncomingMessage> {
           method: "GET",
           headers,
           agent: false,
+          signal,
           createConnection: () => secureSocket,
         },
         resolve,
       );
-      request.once("error", reject);
-      request.end();
+      finalizeRequest(request, reject, signal);
     });
   }
 
@@ -448,6 +512,7 @@ async function sendRequest(url: string): Promise<http.IncomingMessage> {
     port: requestUrl.port ? Number.parseInt(requestUrl.port, 10) : isHttps ? 443 : 80,
     path: proxyUrl ? targetUrl.toString() : `${targetUrl.pathname}${targetUrl.search}`,
     method: "GET",
+    signal,
     headers: proxyUrl
       ? { Host: targetUrl.host, ...headers, ...(authHeader ? { "Proxy-Authorization": authHeader } : {}) }
       : headers,
@@ -459,19 +524,26 @@ async function sendRequest(url: string): Promise<http.IncomingMessage> {
         { ...requestOptions, rejectUnauthorized, servername: requestUrl.hostname },
         resolve,
       );
-      request.once("error", reject);
-      request.end();
+      finalizeRequest(request, reject, signal);
     });
   }
 
   return new Promise((resolve, reject) => {
     const request = http.request(requestOptions, resolve);
-    request.once("error", reject);
-    request.end();
+    finalizeRequest(request, reject, signal);
   });
 }
 
-function createProxyTunnel(proxyUrl: URL, targetUrl: URL, rejectUnauthorized: boolean): Promise<net.Socket> {
+function createProxyTunnel(
+  proxyUrl: URL,
+  targetUrl: URL,
+  rejectUnauthorized: boolean,
+  signal?: AbortSignal,
+): Promise<net.Socket> {
+  if (signal?.aborted) {
+    return Promise.reject(getAbortError(signal));
+  }
+
   const proxyPort = proxyUrl.port ? Number.parseInt(proxyUrl.port, 10) : proxyUrl.protocol === "https:" ? 443 : 80;
   const baseSocket: net.Socket =
     proxyUrl.protocol === "https:"
@@ -481,19 +553,29 @@ function createProxyTunnel(proxyUrl: URL, targetUrl: URL, rejectUnauthorized: bo
   return new Promise((resolve, reject) => {
     const auth = getProxyAuthorizationHeader(proxyUrl);
     let response = "";
+    let finished = false;
 
     const cleanup = () => {
       baseSocket.removeListener("error", onError);
       baseSocket.removeListener("data", onData);
+      baseSocket.removeListener("close", onClose);
+      signal?.removeEventListener("abort", onAbort);
     };
-    const onError = (error: Error) => {
+    const fail = (error: Error, destroy = false) => {
+      if (finished) return;
+      finished = true;
       cleanup();
+      if (destroy) baseSocket.destroy();
       reject(error);
     };
+    const onError = (error: Error) => fail(error);
+    const onAbort = () => fail(signal ? getAbortError(signal) : new Error("Request timed out"), true);
+    const onClose = () => fail(new Error("Proxy connection closed before CONNECT response"));
     const onData = (chunk: Buffer | string) => {
       response += chunk.toString("utf-8");
       if (!response.includes("\r\n\r\n")) return;
 
+      finished = true;
       cleanup();
       const statusLine = response.split("\r\n", 1)[0] ?? "";
       if (!statusLine.includes(" 200 ")) {
@@ -511,6 +593,8 @@ function createProxyTunnel(proxyUrl: URL, targetUrl: URL, rejectUnauthorized: bo
       "Connection: close\r\n\r\n";
 
     baseSocket.once("error", onError);
+    baseSocket.once("close", onClose);
+    signal?.addEventListener("abort", onAbort, { once: true });
     baseSocket.on("data", onData);
     if (proxyUrl.protocol === "https:") {
       baseSocket.once("secureConnect", () => baseSocket.write(connectRequest));

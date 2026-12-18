@@ -3,6 +3,7 @@ import { ensureWakatimeCli, findInstalledCli, getCliLocation, getCurrentCliVersi
 import { formatApiKeyStatus, getConfigFile, getHomeDirectory, getLogFile } from "../dist/config.js";
 import { logException } from "../dist/logger.js";
 import { triggerSync } from "../dist/sync.js";
+import { checkForPluginUpdate, getUpgradeHint } from "../dist/update.js";
 import { VERSION } from "../dist/version.js";
 
 const args = process.argv.slice(2);
@@ -61,12 +62,17 @@ Usage:
       const cliPath = installed ?? getCliLocation();
       let cliVer = "not installed";
       let todayTime = "unavailable";
+      const updatePromise = checkForPluginUpdate().catch(() => undefined);
       if (installed) {
         cliVer = (await getCurrentCliVersion(cliPath).catch(() => "")) || "unknown";
         todayTime = await getTodayTime(cliPath);
       }
+      const updateInfo = await updatePromise;
 
       console.log(`waka-pi:       v${VERSION}`);
+      if (updateInfo?.updateAvailable) {
+        console.log(`update:        v${updateInfo.latestVersion} available (run ${getUpgradeHint("cli")})`);
+      }
       console.log(`today:         ${todayTime}`);
       console.log(`wakatime-cli:  ${cliVer} (${cliPath})`);
       console.log(`api_key:       ${formatApiKeyStatus()}`);
