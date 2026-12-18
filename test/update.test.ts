@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
+import { formatLogTail } from "../src/logger.js";
 import {
   checkForPluginUpdate,
   formatUpdateNotice,
@@ -205,6 +206,35 @@ test("checkForPluginUpdate uses cache, respects force/disabled, and handles offl
     });
     assert.equal(offlineSecond, undefined);
     assert.equal(fetchCalls, 4);
+
+    // 7. Forced check offline returns undefined instead of falsely falling back to stale cache
+    const forcedOffline = await checkForPluginUpdate({
+      disabled: false,
+      force: true,
+      currentVersion: "1.0.7",
+      now: now + 120_000,
+      cacheFile,
+      fetchLatest: async () => {
+        fetchCalls++;
+        return undefined;
+      },
+    });
+    assert.equal(forcedOffline, undefined);
+    assert.equal(fetchCalls, 5);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("formatLogTail handles missing files and slices last N lines across CRLF/LF", () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "waka-pi-log-test-"));
+  const logFile = path.join(tempDir, "waka-pi.log");
+
+  try {
+    assert.equal(formatLogTail(20, logFile), `No log found yet: ${logFile}`);
+
+    fs.writeFileSync(logFile, "line1\r\nline2\r\nline3\nline4\n", "utf-8");
+    assert.equal(formatLogTail(2, logFile), `${logFile} (last 2 lines):\nline3\nline4`);
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }

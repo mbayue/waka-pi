@@ -2,14 +2,23 @@
  * waka-pi — WakaTime extension for Pi and Oh-My-Pi (omp) coding agents.
  */
 
-import * as fs from "node:fs";
 import { ensureWakatimeCli, findInstalledCli, getCliLocation, getCurrentCliVersion, getTodaySummary, getTodayTime } from "./cli.js";
 import { formatApiKeyStatus, getConfigFile, getHomeDirectory, getLogFile, isApiKeyConfigured } from "./config.js";
-import { log, logException } from "./logger.js";
+import { formatLogTail, log, logException } from "./logger.js";
 import { extractFilePath, isFileEditTool, sendFileHeartbeat, triggerShutdownSync, triggerSync } from "./sync.js";
 import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "./types.js";
-import { checkForPluginUpdate, formatUpdateNotice, getUpgradeHint } from "./update.js";
+import { checkForPluginUpdate, formatUpdateNotice, getUpgradeHint, performUpdate } from "./update.js";
 import { VERSION } from "./version.js";
+
+const WAKATIME_HELP = [
+  "Usage: /wakatime [subcommand]",
+  "  status            Show plugin version, CLI status, API key, and today's total",
+  "  today             Show today's WakaTime breakdown by project, language, and category",
+  "  sync              Trigger an immediate background AI activity sync",
+  "  update | install  Update wakatime-cli and check for waka-pi updates",
+  "  log               Show the last 20 lines of waka-pi.log",
+  "  help              Show this help message",
+].join("\n");
 
 let apiKeyWarned = false;
 
@@ -122,7 +131,7 @@ export default function wakaExtension(pi: ExtensionAPI): void {
 
   // 5. Slash command /wakatime
   pi.registerCommand("wakatime", {
-    description: "WakaTime: status, manual sync, and wakatime-cli management",
+    description: "WakaTime: status, today, sync, update, log, help",
     handler: async (args: string, ctx) => {
       const subcommand = args.trim().split(/\s+/)[0]?.toLowerCase() || "status";
       try {
@@ -140,10 +149,8 @@ export default function wakaExtension(pi: ExtensionAPI): void {
 
           case "install":
           case "update": {
-            notify(ctx, "Installing / updating wakatime-cli…");
-            const cliPath = await ensureWakatimeCli({ checkLatest: true, forceCheck: true });
-            const version = await getCurrentCliVersion(cliPath).catch(() => "");
-            notify(ctx, `wakatime-cli ${version || "installed"} at ${cliPath}`);
+            notify(ctx, "Checking wakatime-cli and waka-pi updates…");
+            notify(ctx, await performUpdate(agentName));
             return;
           }
 
@@ -159,24 +166,24 @@ export default function wakaExtension(pi: ExtensionAPI): void {
           }
 
           case "log": {
-            const logPath = getLogFile();
-            if (!fs.existsSync(logPath)) {
-              notify(ctx, `No log found yet: ${logPath}`);
-              return;
-            }
-            const tail = fs
-              .readFileSync(logPath, "utf-8")
-              .trimEnd()
-              .split("\n")
-              .slice(-20)
-              .join("\n");
-            notify(ctx, `${logPath} (last 20 lines):\n${tail}`);
+            notify(ctx, formatLogTail());
             return;
           }
 
-          case "status":
-          default: {
+          case "status": {
             await handleStatusCommand(ctx, agentName);
+            return;
+          }
+
+          case "help":
+          case "-h":
+          case "--help": {
+            notify(ctx, WAKATIME_HELP);
+            return;
+          }
+
+          default: {
+            notify(ctx, `Unknown subcommand: "${subcommand}".\n\n${WAKATIME_HELP}`);
             return;
           }
         }

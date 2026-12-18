@@ -147,52 +147,46 @@ export function formatProgressBar(percent: number, width = 10): string {
   return "■".repeat(filled) + "□".repeat(width - filled);
 }
 
+function formatSummaryRows(items: WakaTodayItem[], timeWidth: number): string[] {
+  return items.map((item) => {
+    const name = item.name.length > 14 ? `${item.name.slice(0, 13)}…` : item.name;
+    const time = (item.text || "0 secs").padStart(timeWidth);
+    const pctValue = item.percent > 0 && item.percent < 0.5 ? "<1%" : `${Math.round(item.percent)}%`;
+    const pct = pctValue.padStart(4);
+    return `  • ${name.padEnd(14)} ${time}  ${formatProgressBar(item.percent)}   ${pct}`;
+  });
+}
+
 export function formatTodaySummary(data: WakaTodayData): string {
   const dateStr = data.range?.text ? ` (${data.range.text})` : "";
   const totalText = data.grand_total?.text || "0 secs";
   const lines: string[] = [`Today's WakaTime: ${totalText}${dateStr}`];
 
   const totalSecs = data.grand_total?.total_seconds ?? 0;
-  const hasProjects = Array.isArray(data.projects) && data.projects.length > 0;
-  const hasLanguages = Array.isArray(data.languages) && data.languages.length > 0;
-  const hasCategories = Array.isArray(data.categories) && data.categories.length > 0;
+  const projects = Array.isArray(data.projects) ? data.projects.slice(0, 4) : [];
+  const languages = Array.isArray(data.languages) ? data.languages.slice(0, 4) : [];
+  const categories = Array.isArray(data.categories) ? data.categories.slice(0, 3) : [];
 
-  if (totalSecs === 0 && !hasProjects && !hasLanguages) {
+  if (totalSecs === 0 && projects.length === 0 && languages.length === 0) {
     lines.push("\nNo activity recorded yet today.");
     return lines.join("\n");
   }
 
-  if (hasProjects) {
-    lines.push("\nProjects");
-    for (const p of data.projects!.slice(0, 4)) {
-      const name = p.name.length > 14 ? `${p.name.slice(0, 13)}…` : p.name;
-      const time = (p.text || "0 secs").padStart(12);
-      const pctValue = p.percent > 0 && p.percent < 0.5 ? "<1%" : `${Math.round(p.percent)}%`;
-      const pct = pctValue.padStart(4);
-      lines.push(`  • ${name.padEnd(14)} ${time}  ${formatProgressBar(p.percent)}   ${pct}`);
-    }
+  const timeWidth = Math.max(
+    12,
+    ...[...projects, ...languages, ...categories].map((item) => (item.text || "0 secs").length),
+  );
+
+  if (projects.length > 0) {
+    lines.push("\nProjects", ...formatSummaryRows(projects, timeWidth));
   }
 
-  if (hasLanguages) {
-    lines.push("\nLanguages");
-    for (const l of data.languages!.slice(0, 4)) {
-      const name = l.name.length > 14 ? `${l.name.slice(0, 13)}…` : l.name;
-      const time = (l.text || "0 secs").padStart(12);
-      const pctValue = l.percent > 0 && l.percent < 0.5 ? "<1%" : `${Math.round(l.percent)}%`;
-      const pct = pctValue.padStart(4);
-      lines.push(`  • ${name.padEnd(14)} ${time}  ${formatProgressBar(l.percent)}   ${pct}`);
-    }
+  if (languages.length > 0) {
+    lines.push("\nLanguages", ...formatSummaryRows(languages, timeWidth));
   }
 
-  if (hasCategories) {
-    lines.push("\nCategories");
-    for (const c of data.categories!.slice(0, 3)) {
-      const name = c.name.length > 14 ? `${c.name.slice(0, 13)}…` : c.name;
-      const time = (c.text || "0 secs").padStart(12);
-      const pctValue = c.percent > 0 && c.percent < 0.5 ? "<1%" : `${Math.round(c.percent)}%`;
-      const pct = pctValue.padStart(4);
-      lines.push(`  • ${name.padEnd(14)} ${time}  ${formatProgressBar(c.percent)}   ${pct}`);
-    }
+  if (categories.length > 0) {
+    lines.push("\nCategories", ...formatSummaryRows(categories, timeWidth));
   }
 
   return lines.join("\n");

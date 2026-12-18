@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-import { ensureWakatimeCli, findInstalledCli, getCliLocation, getCurrentCliVersion, getTodaySummary, getTodayTime } from "../dist/cli.js";
-import { formatApiKeyStatus, getConfigFile, getHomeDirectory, getLogFile } from "../dist/config.js";
-import { logException } from "../dist/logger.js";
+import { findInstalledCli, getCliLocation, getCurrentCliVersion, getTodaySummary, getTodayTime } from "../dist/cli.js";
+import { formatApiKeyStatus, getHomeDirectory, getLogFile } from "../dist/config.js";
+import { formatLogTail, logException } from "../dist/logger.js";
 import { triggerSync } from "../dist/sync.js";
-import { checkForPluginUpdate, getUpgradeHint } from "../dist/update.js";
+import { checkForPluginUpdate, getUpgradeHint, performUpdate } from "../dist/update.js";
 import { VERSION } from "../dist/version.js";
 
 const args = process.argv.slice(2);
@@ -18,7 +18,8 @@ Usage:
   waka-pi --status              Check installation and API key status
   waka-pi --today               Show today's tracked coding time
   waka-pi --sync [dir]          Trigger AI activity sync for project directory
-  waka-pi --install             Download or update wakatime-cli binary
+  waka-pi --install, --update   Update wakatime-cli binary and check for waka-pi updates
+  waka-pi --log                 Show last 20 lines of waka-pi.log
   waka-pi --version             Show waka-pi plugin version
 `);
       return;
@@ -30,10 +31,13 @@ Usage:
     }
 
     if (flag === "--install" || flag === "--update") {
-      console.log("Installing/updating wakatime-cli…");
-      const cliPath = await ensureWakatimeCli({ checkLatest: true, forceCheck: true });
-      const cliVer = (await getCurrentCliVersion(cliPath).catch(() => "")) || "unknown";
-      console.log(`wakatime-cli ${cliVer} ready at: ${cliPath}`);
+      console.log("Checking wakatime-cli and waka-pi updates…");
+      console.log(await performUpdate("cli"));
+      return;
+    }
+
+    if (flag === "--log") {
+      console.log(formatLogTail());
       return;
     }
 

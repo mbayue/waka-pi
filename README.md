@@ -113,8 +113,9 @@ Use the `/wakatime` slash command in your agent TUI:
 - `/wakatime status` — Displays runtime engine (Pi vs OMP), CLI version, configured paths, API key status, and today's tracked coding time.
 - `/wakatime today` — Displays today's total tracked coding time directly in the chat.
 - `/wakatime sync` — Manually triggers an immediate background activity sync.
-- `/wakatime update` (or `/wakatime install`) — Downloads or updates `wakatime-cli`.
+- `/wakatime update` (or `/wakatime install`) — Updates `wakatime-cli` and checks for `waka-pi` updates.
 - `/wakatime log` — Views the last 20 lines of `~/.wakatime/waka-pi.log`.
+- `/wakatime help` — Shows available `/wakatime` subcommands.
 
 ### From Terminal (CLI)
 
@@ -130,8 +131,11 @@ npx waka-pi --today
 # Trigger an immediate sync for a specific workspace
 npx waka-pi --sync /path/to/project
 
-# Download or update wakatime-cli binary
-npx waka-pi --install
+# Update wakatime-cli binary and check for waka-pi updates (--install or --update)
+npx waka-pi --update
+
+# View the last 20 lines of waka-pi.log
+npx waka-pi --log
 ```
 
 *(During local development, you can also run `node ./bin/waka-pi.js --status`)*

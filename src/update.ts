@@ -7,7 +7,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { compareVersions, getJson } from "./cli.js";
+import { compareVersions, ensureWakatimeCli, getCurrentCliVersion, getJson } from "./cli.js";
 import { getSetting, getStateDir } from "./config.js";
 import { logException } from "./logger.js";
 import { VERSION } from "./version.js";
@@ -149,7 +149,9 @@ export async function checkForPluginUpdate(
         ? { latest: cached.latest, checkedAt: now }
         : { checkedAt: now };
       writePluginUpdateCache(backoffCache, cacheFile);
-      latestVersion = cached?.latest;
+      if (!options.force) {
+        latestVersion = cached?.latest;
+      }
     }
   }
 
@@ -162,4 +164,28 @@ export async function checkForPluginUpdate(
     latestVersion,
     updateAvailable: compareVersions(latestVersion, currentVersion) > 0,
   };
+}
+
+export async function performUpdate(agentName = "pi"): Promise<string> {
+  const disabled = isUpdateCheckDisabled();
+  const [cliPath, updateInfo] = await Promise.all([
+    ensureWakatimeCli({ checkLatest: true, forceCheck: true }),
+    disabled
+      ? Promise.resolve(undefined)
+      : checkForPluginUpdate({ force: true, disabled: false }).catch(() => undefined),
+  ]);
+  const cliVersion = (await getCurrentCliVersion(cliPath).catch(() => "")) || "installed";
+  const lines = [`wakatime-cli ${cliVersion} at ${cliPath}`];
+
+  if (disabled) {
+    lines.push("waka-pi update check skipped (disabled via config/env)");
+  } else if (updateInfo?.updateAvailable) {
+    lines.push(formatUpdateNotice(updateInfo, agentName));
+  } else if (updateInfo) {
+    lines.push(`waka-pi v${VERSION} is up to date`);
+  } else {
+    lines.push(`waka-pi v${VERSION} (could not reach npm to check for updates)`);
+  }
+
+  return lines.join("\n");
 }

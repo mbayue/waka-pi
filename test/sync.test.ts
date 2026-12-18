@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
 import {
@@ -96,11 +98,23 @@ test("spawnAndWaitWithTimeout unrefs and resolves promptly on timeout", async ()
 });
 
 test("spawnAndWaitWithTimeout handles missing executable without rejecting", async () => {
-  const ok = await spawnAndWaitWithTimeout(
-    "waka-pi-nonexistent-binary-12345",
-    [],
-    500,
-    buildBackgroundSpawnOptions(process.env),
-  );
-  assert.equal(ok, true);
+  const prevHome = process.env.WAKATIME_HOME;
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "waka-pi-sync-test-"));
+  try {
+    process.env.WAKATIME_HOME = tempDir;
+    const ok = await spawnAndWaitWithTimeout(
+      "waka-pi-nonexistent-binary-12345",
+      [],
+      500,
+      buildBackgroundSpawnOptions(process.env),
+    );
+    assert.equal(ok, true);
+  } finally {
+    if (prevHome === undefined) {
+      delete process.env.WAKATIME_HOME;
+    } else {
+      process.env.WAKATIME_HOME = prevHome;
+    }
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
 });

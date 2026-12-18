@@ -23,3 +23,16 @@ export function logException(level: LogLevel, error: unknown): void {
   const message = error instanceof Error ? error.stack || error.message : String(error);
   log(level, message);
 }
+
+export function formatLogTail(lines = 20, logPath = getLogFile()): string {
+  if (!fs.existsSync(logPath)) {
+    return `No log found yet: ${logPath}`;
+  }
+  const tail = fs
+    .readFileSync(logPath, "utf-8")
+    .trimEnd()
+    .split(/\r?\n/)
+    .slice(-lines)
+    .join("\n");
+  return `${logPath} (last ${lines} lines):\n${tail}`;
+}

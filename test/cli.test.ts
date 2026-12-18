@@ -80,6 +80,33 @@ test("formatTodaySummary handles zero activity gracefully", () => {
   assert.match(summary, /No activity recorded yet today\./);
 });
 
+test("formatTodaySummary aligns progress bars for long durations", () => {
+  const summary = formatTodaySummary({
+    range: { text: "Fri Dec 18th 2026" },
+    grand_total: { text: "10 hrs 45 mins", total_seconds: 38700 },
+    projects: [
+      { name: "svc-bsn", percent: 89, text: "10 hrs 5 mins" },
+      { name: "wakaPi", percent: 9, text: "24 mins" },
+    ],
+    languages: [
+      { name: "Java", percent: 72, text: "4 hrs 12 mins" },
+      { name: "XML", percent: 2, text: "3 mins" },
+    ],
+    categories: [{ name: "AI Coding", percent: 97, text: "10 hrs 20 mins" }],
+  });
+
+  const barColumns = summary
+    .split("\n")
+    .filter((line) => line.trimStart().startsWith("•"))
+    .map((line) => line.search(/[■□]/));
+
+  assert.equal(barColumns.length, 5);
+  assert.ok(barColumns[0] > 0);
+  for (const col of barColumns) {
+    assert.equal(col, barColumns[0]);
+  }
+});
+
 test("getJson enforces overall timeout on stalled HTTP server", async () => {
   const server = http.createServer((_req, _res) => {
     // Intentionally hang without sending headers
