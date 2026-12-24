@@ -1,4 +1,6 @@
 /**
+ * Portions of the home/config/environment helpers are adapted from
+ * wakatime/codex-cli-wakatime (BSD-3-Clause). See NOTICE.
  * WakaTime configuration and environment path helpers.
  *
  * Reads ~/.wakatime.cfg and handles proxy, api key, debug settings, and WAKATIME_HOME.

@@ -5,7 +5,7 @@
 import { ensureWakatimeCli, findInstalledCli, getCliLocation, getCurrentCliVersion, getTodaySummary, getTodayTime } from "./cli.js";
 import { formatApiKeyStatus, getConfigFile, getHomeDirectory, getLogFile, isApiKeyConfigured } from "./config.js";
 import { formatLogTail, log, logException } from "./logger.js";
-import { extractFilePath, isFileEditTool, sendFileHeartbeat, triggerShutdownSync, triggerSync } from "./sync.js";
+import { isFileEditTool, triggerShutdownSync, triggerSync } from "./sync.js";
 import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "./types.js";
 import { checkForPluginUpdate, formatUpdateNotice, getUpgradeHint, performUpdate } from "./update.js";
 import { VERSION } from "./version.js";
@@ -14,7 +14,7 @@ const WAKATIME_HELP = [
   "Usage: /wakatime [subcommand]",
   "  status            Show plugin version, CLI status, API key, and today's total",
   "  today             Show today's WakaTime breakdown by project, language, and category",
-  "  sync              Trigger an immediate background AI activity sync",
+  "  sync              Request a background AI activity sync",
   "  update | install  Update wakatime-cli and check for waka-pi updates",
   "  log               Show the last 20 lines of waka-pi.log",
   "  help              Show this help message",
@@ -111,13 +111,16 @@ export default function wakaExtension(pi: ExtensionAPI): void {
     }
   });
 
-  // 3. Tool executed: track file modifications
+  // 3. Tool executed: file edits refresh AI activity via the transcript sync
   pi.on("tool_result", (event: ToolResultEvent, ctx) => {
-    if (isFileEditTool(event.toolName)) {
-      const filePath = extractFilePath(event.input, ctx.cwd);
-      if (filePath) {
-        sendFileHeartbeat(filePath, ctx.cwd, agentName);
-      }
+    if (!event.isError && isFileEditTool(event.toolName)) {
+      triggerSync(ctx.cwd, false, agentName);
+    }
+  });
+
+  // A settled turn may contain final token/response data after the last edit.
+  pi.on("agent_end", (event, ctx) => {
+    if (!event?.willContinue && !event?.awaitingAsyncWork) {
       triggerSync(ctx.cwd, false, agentName);
     }
   });
@@ -141,7 +144,7 @@ export default function wakaExtension(pi: ExtensionAPI): void {
             notify(
               ctx,
               started
-                ? "WakaTime sync triggered"
+                ? "WakaTime sync requested"
                 : "wakatime-cli is not installed yet; run /wakatime install",
             );
             return;

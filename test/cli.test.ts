@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
+import * as os from "node:os";
+import * as path from "node:path";
 import test from "node:test";
 import {
   compareVersions,
+  downloadToFile,
+  DOWNLOAD_TIMEOUT_MS,
+  extractZip,
   formatProgressBar,
   formatTodaySummary,
   getJson,
@@ -149,5 +155,216 @@ test("getJson enforces wall-clock deadline on trickling response body", async ()
     for (const iv of intervals) clearInterval(iv);
     server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+/** Minimal stored-entry ZIP writer, enough to exercise extractZip. */
+function buildZip(entries: { name: string; data: string }[]): Buffer {
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, "utf-8");
+    const data = Buffer.from(entry.data, "utf-8");
+
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0, 8); // stored
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    const record = Buffer.concat([local, nameBuf, data]);
+    locals.push(record);
+
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0, 10); // stored
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    centrals.push(Buffer.concat([central, nameBuf]));
+
+    offset += record.length;
+  }
+
+  const centralDir = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralDir.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+
+  return Buffer.concat([...locals, centralDir, eocd]);
+}
+
+test("extractZip writes stored entries to the output directory", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waka-pi-zip-"));
+  try {
+    const zip = path.join(dir, "release.zip");
+    fs.writeFileSync(zip, buildZip([{ name: "wakatime-cli-windows-amd64.exe", data: "binary" }]));
+
+    const out = path.join(dir, "out");
+    extractZip(zip, out);
+
+    assert.equal(
+      fs.readFileSync(path.join(out, "wakatime-cli-windows-amd64.exe"), "utf-8"),
+      "binary",
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("extractZip refuses entries that escape the output directory", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waka-pi-zip-evil-"));
+  try {
+    const zip = path.join(dir, "evil.zip");
+    fs.writeFileSync(zip, buildZip([{ name: "../escaped.txt", data: "pwned" }]));
+
+    assert.throws(() => extractZip(zip, path.join(dir, "out")), /Refusing to extract outside/);
+    assert.equal(fs.existsSync(path.join(dir, "escaped.txt")), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("extractZip rejects a truncated archive", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waka-pi-zip-bad-"));
+  try {
+    const zip = path.join(dir, "bad.zip");
+    fs.writeFileSync(zip, Buffer.from("not a zip file at all"));
+
+    assert.throws(() => extractZip(zip, path.join(dir, "out")), /missing central directory/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("downloadToFile times out against a server that never responds", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waka-pi-dl-"));
+  const server = http.createServer(() => {
+    // Never respond
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+
+  try {
+    const target = path.join(dir, "partial.zip");
+    const started = Date.now();
+    await assert.rejects(() => downloadToFile(`http://127.0.0.1:${port}/`, target, 100), /timed out/i);
+    assert.ok(Date.now() - started < 2_000);
+    assert.equal(fs.existsSync(target), false, "partial download must be cleaned up");
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("downloadToFile writes the response body", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waka-pi-dl-ok-"));
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "application/zip" });
+    res.end("contents");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+
+  try {
+    const target = path.join(dir, "file.zip");
+    await downloadToFile(`http://127.0.0.1:${port}/`, target, 5_000);
+    assert.equal(fs.readFileSync(target, "utf-8"), "contents");
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("DOWNLOAD_TIMEOUT_MS bounds the entire binary download", () => {
+  assert.equal(DOWNLOAD_TIMEOUT_MS, 30_000);
+});
+
+test("downloadToFile removes a started partial file after the body stalls", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waka-pi-dl-partial-"));
+  const target = path.join(dir, "partial.zip");
+  let observedPartial = false;
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "application/zip" });
+    res.write("partial-bytes");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  const poll = setInterval(() => {
+    try { if (fs.statSync(target).size > 0) observedPartial = true; } catch { /* not yet */ }
+  }, 10);
+  try {
+    await assert.rejects(() => downloadToFile(`http://127.0.0.1:${port}/`, target, 500), /timed out/i);
+    assert.equal(observedPartial, true, "the test must actually open and write the partial file");
+    assert.equal(fs.existsSync(target), false);
+    fs.writeFileSync(target, "new contents");
+    assert.equal(fs.readFileSync(target, "utf8"), "new contents");
+  } finally {
+    clearInterval(poll);
+    server.closeAllConnections?.();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("downloadToFile does not remove an existing output file", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waka-pi-dl-existing-"));
+  const target = path.join(dir, "existing.zip");
+  fs.writeFileSync(target, "existing");
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200);
+    res.end("replacement");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  try {
+    await assert.rejects(() => downloadToFile(`http://127.0.0.1:${port}/`, target, 2_000));
+    assert.equal(fs.readFileSync(target, "utf8"), "existing");
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("downloadToFile removes partial output when its connection breaks", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waka-pi-dl-broken-"));
+  const target = path.join(dir, "partial.zip");
+  let breakConnection: (() => void) | undefined;
+  let observedPartial = false;
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { "Content-Length": 1000 });
+    res.write("partial");
+    breakConnection = () => res.destroy();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  const poll = setInterval(() => {
+    try {
+      if (!observedPartial && fs.statSync(target).size > 0) {
+        observedPartial = true;
+        breakConnection?.();
+      }
+    } catch { /* wait for partial body */ }
+  }, 10);
+  try {
+    await assert.rejects(() => downloadToFile(`http://127.0.0.1:${port}/`, target, 2_000), /aborted|premature|reset/i);
+    assert.equal(observedPartial, true);
+    assert.equal(fs.existsSync(target), false);
+  } finally {
+    clearInterval(poll);
+    server.closeAllConnections?.();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -2,6 +2,10 @@
  * wakatime-cli binary dependency management and lifecycle.
  *
  * Downloads and updates wakatime-cli into ~/.wakatime/ without external npm dependencies.
+ *
+ * Portions of this file (archive extraction, install/alias logic, HTTP and proxy
+ * handling, version comparison) are a TypeScript port of wakatime/codex-cli-wakatime,
+ * which is licensed under the BSD 3-Clause License. See NOTICE for the full text.
  */
 
 import { execFile as execFileCallback } from "node:child_process";
@@ -13,6 +17,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as tls from "node:tls";
 import * as zlib from "node:zlib";
+import { pipeline } from "node:stream/promises";
 
 import { getChildEnv, getSetting, getStateDir, getWakatimeDir, isWindows } from "./config.js";
 import { log, logException } from "./logger.js";
@@ -269,7 +274,7 @@ async function isCliLatest(currentVersion: string): Promise<boolean> {
 
 async function getLatestCliVersion(): Promise<string> {
   try {
-    const response = await getJson(GITHUB_RELEASES_URL);
+    const response = await getJson(GITHUB_RELEASES_URL, DOWNLOAD_TIMEOUT_MS);
     if (response.statusCode !== 200) return "";
     return String(response.body?.tag_name ?? "");
   } catch {
@@ -360,21 +365,45 @@ async function updateLastCheckAt(): Promise<void> {
   }
 }
 
-async function downloadToFile(url: string, outputFile: string): Promise<void> {
-  const response = await requestWithRedirects(url);
-  const statusCode = response.statusCode ?? 0;
-  if (statusCode < 200 || statusCode >= 300) {
-    response.resume();
-    throw new Error(`Download failed with status code ${statusCode}`);
-  }
+export const DOWNLOAD_TIMEOUT_MS = 30_000;
 
-  await new Promise<void>((resolve, reject) => {
-    const stream = fs.createWriteStream(outputFile);
-    response.pipe(stream);
-    response.once("error", reject);
-    stream.once("error", reject);
-    stream.once("finish", resolve);
-  });
+export async function downloadToFile(
+  url: string,
+  outputFile: string,
+  timeoutMs = DOWNLOAD_TIMEOUT_MS,
+): Promise<void> {
+  const controller = timeoutMs > 0 ? new AbortController() : undefined;
+  const timer = controller
+    ? setTimeout(() => controller.abort(new Error(`Download timed out after ${timeoutMs}ms`)), timeoutMs)
+    : undefined;
+  timer?.unref?.();
+
+  let createdOutput = false;
+  try {
+    const response = await requestWithRedirects(url, 5, controller?.signal);
+    const statusCode = response.statusCode ?? 0;
+    if (statusCode < 200 || statusCode >= 300) {
+      response.resume();
+      throw new Error(`Download failed with status code ${statusCode}`);
+    }
+
+    // The installer uses a fresh archive path. Exclusive creation prevents
+    // one failed download from deleting or overwriting another file.
+    const stream = fs.createWriteStream(outputFile, { flags: "wx" });
+    stream.once("open", () => { createdOutput = true; });
+    await pipeline(response, stream, { signal: controller?.signal });
+  } catch (error) {
+    if (createdOutput) {
+      try {
+        fs.unlinkSync(outputFile);
+      } catch (cleanupError) {
+        logException("WARN", cleanupError);
+      }
+    }
+    throw controller?.signal.aborted ? getAbortError(controller.signal) : error;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function getAbortError(signal: AbortSignal): Error {

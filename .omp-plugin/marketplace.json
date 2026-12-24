@@ -8,8 +8,8 @@
     {
       "name": "waka-pi",
       "source": "./",
-      "version": "1.0.7",
-      "description": "Automated WakaTime telemetry, AI session syncing, and file heartbeats for Pi and Oh-My-Pi."
+      "version": "1.0.8",
+      "description": "Automated WakaTime telemetry and AI session activity syncing for Pi and Oh-My-Pi."
     }
   ]
 }

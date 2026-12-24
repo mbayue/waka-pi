@@ -2,7 +2,7 @@
 import { findInstalledCli, getCliLocation, getCurrentCliVersion, getTodaySummary, getTodayTime } from "../dist/cli.js";
 import { formatApiKeyStatus, getHomeDirectory, getLogFile } from "../dist/config.js";
 import { formatLogTail, logException } from "../dist/logger.js";
-import { triggerSync } from "../dist/sync.js";
+import { triggerShutdownSync } from "../dist/sync.js";
 import { checkForPluginUpdate, getUpgradeHint, performUpdate } from "../dist/update.js";
 import { VERSION } from "../dist/version.js";
 
@@ -44,8 +44,10 @@ Usage:
     if (flag === "--sync") {
       const targetDir = args[1] || process.cwd();
       console.log(`Syncing AI activity for: ${targetDir}…`);
-      const started = triggerSync(targetDir, true, "cli", true);
-      console.log(started ? "Sync triggered in background." : "Could not trigger sync.");
+      // Give a Windows non-detached child a bounded chance to start before
+      // the short-lived terminal wrapper exits; long parses can continue.
+      const started = await triggerShutdownSync(targetDir, "cli", "quit");
+      console.log(started ? "Sync requested in background." : "Could not trigger sync.");
       return;
     }
 

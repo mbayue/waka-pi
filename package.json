@@ -1,6 +1,6 @@
 {
   "name": "waka-pi",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "WakaTime plugin for Pi and Oh-My-Pi coding agents",
   "type": "module",
   "main": "./dist/index.js",
@@ -19,7 +19,7 @@
     "pi-package"
   ],
   "author": "Bayu Erich <rich.bayue@gmail.com>",
-  "license": "MIT",
+  "license": "MIT AND BSD-3-Clause",
   "publishConfig": {
     "access": "public"
   },
@@ -39,7 +39,8 @@
     "dist/**/*.d.ts",
     "bin",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE"
   ],
   "pi": {
     "extensions": [
