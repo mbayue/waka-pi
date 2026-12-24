@@ -1,0 +1,168 @@
+name: Temporary Pi Linux delivery test
+on:
+  push:
+    branches: [dot/pi-linux-smoke-20261224]
+permissions: {}
+jobs:
+  pi-delivery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install real Pi and pinned published package in temporary home
+        shell: bash
+        run: |
+          set -euo pipefail
+          FIXTURE="$(mktemp -d "${RUNNER_TEMP}/waka-pi-hosted.XXXXXX")"
+          echo "FIXTURE=$FIXTURE" >> "$GITHUB_ENV"
+          mkdir -p "$FIXTURE/home" "$FIXTURE/cache" "$FIXTURE/project" "$FIXTURE/waka/.wakatime" "$FIXTURE/host"
+          touch "$FIXTURE/user.npmrc" "$FIXTURE/global.npmrc"
+          export HOME="$FIXTURE/home" npm_config_cache="$FIXTURE/cache" npm_config_userconfig="$FIXTURE/user.npmrc" npm_config_globalconfig="$FIXTURE/global.npmrc" npm_config_update_notifier=false
+          npm install --prefix "$FIXTURE/host" --no-audit --no-fund @earendil-works/pi-coding-agent@1.11.0
+          cd "$FIXTURE/project"
+          "$FIXTURE/host/node_modules/.bin/pi" --version
+          "$FIXTURE/host/node_modules/.bin/pi" install npm:waka-pi@1.0.8
+          "$FIXTURE/host/node_modules/.bin/pi" list
+          curl --fail --location --silent --show-error --max-time 60 https://github.com/wakatime/wakatime-cli/releases/download/v2.28.5/wakatime-cli-linux-amd64.zip -o "$FIXTURE/cli.zip"
+          unzip -q "$FIXTURE/cli.zip" -d "$FIXTURE/waka/.wakatime"
+          chmod +x "$FIXTURE/waka/.wakatime/wakatime-cli-linux-amd64"
+          env -i HOME="$FIXTURE/home" PATH="$PATH" WAKATIME_HOME="$FIXTURE/waka" "$FIXTURE/waka/.wakatime/wakatime-cli-linux-amd64" --version
+      - name: Real Pi to local receiver (no secrets or external model)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import http.server, json, os, pathlib, subprocess, threading, time, sys, socket
+          from urllib.parse import urlparse
+          D=pathlib.Path(os.environ['FIXTURE'])
+          home=D/'home'; waka=D/'waka'; project=D/'project'; cli=waka/'.wakatime/wakatime-cli-linux-amd64'
+          pi=D/'host/node_modules/.bin/pi'
+          old='export const base = 0;'
+          append='\n'.join(f'export const line{i} = {i};' for i in range(1,11))
+          newfile='\n'.join(f'export const fresh{i} = {i};' for i in range(1,12))+'\n'
+          (project/'existing.ts').write_text(old+'\n')
+          (project/'.wakatime-project').write_text('waka-pi-hosted-pi-smoke\n')
+          requests=[]; heartbeats=[]; model_num=0
+          lock=threading.Lock()
+          class Handler(http.server.BaseHTTPRequestHandler):
+              def log_message(self,*args): pass
+              def send_json(self,code,payload):
+                  obj=json.dumps(payload).encode()
+                  self.send_response(code); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(obj))); self.end_headers(); self.wfile.write(obj)
+              def do_GET(self):
+                  path=urlparse(self.path).path
+                  with lock: requests.append({'method':'GET','path':path})
+                  if path.endswith('/models'): return self.send_json(200,{'object':'list','data':[{'id':'synthetic-pi-smoke','object':'model'}]})
+                  return self.send_json(200,{'data':[],'total_seconds':0})
+              def do_POST(self):
+                  global model_num
+                  path=urlparse(self.path).path
+                  body=json.loads(self.rfile.read(int(self.headers.get('Content-Length','0'))))
+                  if path.endswith('/heartbeats.bulk'):
+                      assert isinstance(body,list)
+                      with lock:
+                          requests.append({'method':'POST','path':path,'count':len(body)})
+                          heartbeats.extend(body)
+                      return self.send_json(201,{'responses':[[{'data':{'id':f'local-{i}'}},201] for i,_ in enumerate(body)]})
+                  if not path.endswith('/chat/completions'): return self.send_json(404,{'error':'unknown local endpoint'})
+                  with lock:
+                      model_num+=1; n=model_num
+                      requests.append({'method':'POST','path':path,'call':n,'tools':[t['function']['name'] for t in body.get('tools',[])]})
+                  if n==1:
+                      name='edit'; args={'path':'existing.ts','edits':[{'oldText':old,'newText':old+'\n'+append}]}
+                  elif n==2:
+                      name='write'; args={'path':'new.ts','content':newfile}
+                  elif n==3:
+                      name=None
+                  else:
+                      return self.send_json(400,{'error':'unexpected model call'})
+                  # Give the automatic initial sync enough time to finish before the next tool.
+                  time.sleep(0.8)
+                  self.send_response(200); self.send_header('Content-Type','text/event-stream'); self.send_header('Cache-Control','no-cache'); self.end_headers()
+                  def send(delta,finish=None,usage=None,choices=True):
+                      chunk={'id':f'local-{n}','object':'chat.completion.chunk','created':int(time.time()),'model':'synthetic-pi-smoke','choices':[{'index':0,'delta':delta,'finish_reason':finish}] if choices else []}
+                      if usage: chunk['usage']=usage
+                      self.wfile.write(('data: '+json.dumps(chunk)+'\n\n').encode()); self.wfile.flush()
+                  send({'role':'assistant'})
+                  if name:
+                      send({'tool_calls':[{'index':0,'id':f'call_{n}','type':'function','function':{'name':name,'arguments':json.dumps(args)}}]})
+                      send({},'tool_calls')
+                  else:
+                      send({'content':'Edited existing.ts and created new.ts.'}); send({},'stop')
+                  send({},usage={'prompt_tokens':100+n*10,'completion_tokens':10+n,'total_tokens':110+n*11},choices=False)
+                  self.wfile.write(b'data: [DONE]\n\n'); self.wfile.flush()
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',0),Handler)
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          base=f'http://127.0.0.1:{server.server_port}'
+          models={'providers':{'smoke':{'baseUrl':base+'/v1','api':'openai-completions','apiKey':'synthetic-not-real','models':[{'id':'synthetic-pi-smoke','name':'Synthetic Pi smoke','reasoning':False,'input':['text'],'contextWindow':16000,'maxTokens':2048,'cost':{'input':0,'output':0,'cacheRead':0,'cacheWrite':0}}]}}}
+          (home/'.pi/agent/models.json').write_text(json.dumps(models))
+          (waka/'.wakatime.cfg').write_text('[settings]\napi_key = 00000000-0000-4000-8000-000000000001\napi_url = '+base+'/api/v1\ndebug = true\nheartbeat_rate_limit_seconds = 0\ntimeout = 5\n')
+          state=waka/'.wakatime/waka-pi-state';state.mkdir(exist_ok=True); (state/'last-update-check').write_text(str(int(time.time()*1000)))
+          env={'HOME':str(home),'PATH':str(D/'host/node_modules/.bin')+':'+os.environ['PATH'],'WAKATIME_HOME':str(waka),'WAKA_PI_NO_UPDATE_CHECK':'1','PI_OFFLINE':'1','NO_PROXY':'127.0.0.1,localhost','TERM':'xterm-256color','LANG':'C.UTF-8','TMPDIR':str(D)}
+          def run(args,label,timeout=60):
+              p=subprocess.run(args,cwd=project,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=timeout)
+              print(label,'exit',p.returncode,'stderr',p.stderr[-1000:].replace(str(D),'<fixture>'),flush=True)
+              return p
+          def files_received():
+              with lock:
+                  return {pathlib.Path(h.get('entity','')).name for h in heartbeats if h.get('entity','').endswith(('existing.ts','new.ts'))}
+          def summary():
+              print('LOCAL_REQUESTS',json.dumps(requests))
+              print('HEARTBEATS',len(heartbeats))
+              for h in heartbeats:
+                  safe={k:(pathlib.Path(v).name if k=='entity' and isinstance(v,str) else v) for k,v in h.items() if k in ('entity','type','category','project','language','is_write','lines','user_agent') or k.startswith('ai_') or k=='human_line_changes'}
+                  print('HEARTBEAT',json.dumps(safe))
+              for f in [waka/'.wakatime/waka-pi.log',waka/'wakatime.log',waka/'.wakatime/wakatime.log']:
+                  if f.exists():
+                      # Synthetic-only logs. Omit raw heartbeat contents and config lines.
+                      rows=[l.replace(str(D),'<fixture>') for l in f.read_text().splitlines() if any(s in l for s in ('Starting AI activity sync','Requested AI activity sync','Shutdown sync','heartbeat(s) to','no ai activity','sync lock','successfully synced','failed to acquire','error'))]
+                      print('LOG_TAIL',f.name, '\n'.join(rows[-25:]))
+          try:
+              with socket.socket(socket.AF_UNIX) as s:
+                  s.bind('\0waka-pi-hosted-smoke-'+str(os.getpid()));s.listen(1)
+                  print('UNIX_SOCKET available')
+              p=run([str(pi),'--offline','--no-mcp','--no-skills','--no-context-files','--no-prompt-templates','--no-themes','--tools','edit,write','--mode','json','--model','smoke/synthetic-pi-smoke','--thinking','off','Make the requested synthetic test edits to existing.ts and new.ts.'],'REAL_PI')
+              for _ in range(40):
+                  if files_received()=={'existing.ts','new.ts'}: break
+                  time.sleep(.25)
+              auto_files=files_received()
+              print('AUTOMATIC_DELIVERY',sorted(auto_files))
+              print('MODEL_CALLS',model_num)
+              assert p.returncode==0 and model_num==3
+              assert (project/'existing.ts').read_text()==old+'\n'+append+'\n'
+              assert (project/'new.ts').read_text()==newfile
+              print('FILES_VERIFIED existing.ts 10 added; new.ts 11 physical lines, trailing newline')
+              sessions=list((home/'.pi/agent/sessions').rglob('*.jsonl')); assert len(sessions)==1
+              used=[]
+              for line in sessions[0].read_text().splitlines():
+                  m=json.loads(line).get('message',{})
+                  if m.get('role')=='toolResult':
+                      print('NATIVE_TOOL',m.get('toolName'),'isError',m.get('isError'),'diff_present',bool((m.get('details') or {}).get('diff')))
+                      assert not m.get('isError')
+                  if m.get('role')=='assistant': used.append(m.get('usage',{}))
+              print('NATIVE_TOKENS',sum(u.get('input',0) for u in used),sum(u.get('output',0) for u in used))
+              if auto_files != {'existing.ts','new.ts'}:
+                  # Diagnostic only: if automatic shutdown missed a trailing sync, use
+                  # the actual installed standalone waka-pi command, not a fake parser.
+                  print('AUTOMATIC_INCOMPLETE; trying actual standalone manual sync')
+                  wrapper=home/'.pi/agent/npm/node_modules/waka-pi/bin/waka-pi.js'
+                  run(['node',str(wrapper),'--sync',str(project)],'MANUAL_SYNC')
+                  for _ in range(40):
+                      if files_received()=={'existing.ts','new.ts'}: break
+                      time.sleep(.25)
+              summary()
+              file_h=[h for h in heartbeats if pathlib.Path(h.get('entity','')).name in ('existing.ts','new.ts')]
+              for name in ('existing.ts','new.ts'):
+                  print('FILE_ATTRIBUTION',name,[{k:h.get(k) for k in ('ai_line_changes','human_line_changes','lines','is_write','category')} for h in file_h if pathlib.Path(h.get('entity','')).name==name])
+              assert files_received()=={'existing.ts','new.ts'}, 'Real CLI failed to deliver both file heartbeats'
+              assert auto_files=={'existing.ts','new.ts'}, 'Only manual sync completed; automatic path unverified'
+              assert all(h.get('category')=='ai coding' for h in file_h)
+              assert any(pathlib.Path(h.get('entity','')).name=='existing.ts' and h.get('ai_line_changes')==10 for h in file_h)
+              assert any(pathlib.Path(h.get('entity','')).name=='new.ts' and isinstance(h.get('ai_line_changes'),int) and h['ai_line_changes']>0 for h in file_h)
+              print('PASS real Pi, actual published waka-pi, real WakaTime CLI, local receiver')
+          finally:
+              server.shutdown()
+          
+          PY
