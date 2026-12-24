@@ -39,6 +39,7 @@
     "dist/**/*.d.ts",
     "bin",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     "NOTICE"
   ],

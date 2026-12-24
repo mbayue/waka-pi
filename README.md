@@ -14,78 +14,85 @@ Track AI-assisted coding activity, file modifications, sessions, and token metri
 
 ---
 
-## Installation
+## Quick start
 
-### In Oh-My-Pi (`omp`)
+### 1. Install for your coding agent
 
-Install via the Oh-My-Pi Marketplace or directly from npm:
+Choose one command:
 
-```bash
-# Option A: Via Oh-My-Pi Marketplace
-omp plugin marketplace add mbayue/waka-pi
-omp plugin install waka-pi
+| Oh-My-Pi (`omp`) | Pi (`pi`) |
+| --- | --- |
+| `omp install waka-pi` | `pi install npm:waka-pi` |
 
-# Option B: Directly from npm
-omp install waka-pi
+Available on [npm](https://www.npmjs.com/package/waka-pi), the [Pi package catalog](https://pi.dev/packages/waka-pi), and [OMP Packages](https://omppackages.com/packages/waka-pi).
 
-# Option C: Directly from GitHub repository
-omp plugin install github:mbayue/waka-pi
+### 2. Configure WakaTime
 
-# Or link a local working directory for development
-omp plugin link /path/to/waka-pi
-```
-
-Alternatively, install it for a single project instead of your whole user scope:
-
-```bash
-omp plugin marketplace add mbayue/waka-pi
-omp plugin install waka-pi@waka-pi --scope project
-```
-
-Or run a single test session using the `-e` flag:
-
-```bash
-omp -e /path/to/waka-pi
-```
-
----
-
-### In Pi (`pi`)
-
-Install directly via the `pi` CLI:
-
-```bash
-# From npm
-pi install npm:waka-pi
-
-# Directly from GitHub repository
-pi install git:github.com/mbayue/waka-pi
-```
-
-Alternatively, add `waka-pi` to your `~/.pi/agent/settings.json` or project `.pi/settings.json`:
-
-```json
-{
-  "extensions": [
-    "waka-pi"
-  ]
-}
-```
-
----
-
-### API Key Configuration
-
-Add your [WakaTime API key](https://wakatime.com/api-key) to `~/.wakatime.cfg` (or `$WAKATIME_HOME/.wakatime.cfg`):
+If you already use WakaTime, the plugin can reuse your existing configuration. Otherwise, get your [WakaTime API key](https://wakatime.com/api-key) and add it to `~/.wakatime.cfg` (or `$WAKATIME_HOME/.wakatime.cfg`):
 
 ```ini
 [settings]
 api_key = your-api-key
 ```
 
-You can also use `api_key_vault_cmd` (for example, `api_key_vault_cmd = pass show wakatime/api-key`) or set the `WAKATIME_API_KEY` environment variable, matching `wakatime-cli`.
+Keep your real key out of project files and version control. You can also use `api_key_vault_cmd` (for example, `api_key_vault_cmd = pass show wakatime/api-key`) or set the `WAKATIME_API_KEY` environment variable, matching `wakatime-cli`.
 
-The plugin automatically manages and downloads `wakatime-cli` into `~/.wakatime/`. No global npm install or manual binary setup is required.
+The plugin automatically downloads and manages `wakatime-cli` in `~/.wakatime/`. No separate CLI installation is required.
+
+### 3. Verify your first activity
+
+1. Start a fresh Pi or Oh-My-Pi session in a small test project.
+2. Run `/wakatime status`. Check that waka-pi is loaded, the CLI has a version, and the API key is configured. If the CLI is still missing, run `/wakatime install` and check again.
+3. Ask your agent to make a small edit to an existing test file. Wait for the turn to finish, then run `/wakatime sync`.
+4. Check your [WakaTime dashboard](https://wakatime.com/dashboard) for the test project and AI coding activity. Sync runs in the background, so allow time for delivery.
+
+If activity does not appear, run `/wakatime log` and check `/wakatime status` again. For zero AI lines despite activity, see [AI line-count limitations](#ai-line-count-limitations).
+
+---
+
+## Alternative installation methods
+
+### Oh-My-Pi
+
+```bash
+# Marketplace
+omp plugin marketplace add mbayue/waka-pi
+omp plugin install waka-pi
+
+# GitHub repository
+omp plugin install github:mbayue/waka-pi
+
+# Link a local working directory for development
+omp plugin link /path/to/waka-pi
+```
+
+For a single project:
+
+```bash
+omp plugin marketplace add mbayue/waka-pi
+omp plugin install waka-pi@waka-pi --scope project
+```
+
+Or run a single test session with `omp -e /path/to/waka-pi`.
+
+### Pi
+
+```bash
+# GitHub repository
+pi install git:github.com/mbayue/waka-pi
+```
+
+For manual configuration, add the npm source to the `packages` array in `~/.pi/agent/settings.json` or project-local `.pi/settings.json`, preserving existing settings:
+
+```json
+{
+  "packages": [
+    "npm:waka-pi"
+  ]
+}
+```
+
+See [Pi package documentation](https://docs.earendil.com/pi/latest/packages).
 
 ---
 
