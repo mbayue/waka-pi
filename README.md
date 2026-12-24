@@ -12,6 +12,8 @@
 
 Track AI-assisted coding activity, file modifications, sessions, and token metrics from [Pi](https://pi.dev) and [Oh-My-Pi](https://omp.sh) with [WakaTime](https://wakatime.com/).
 
+**Verified with waka-pi v1.0.8:** Oh-My-Pi on Windows and Pi on Linux. See [AI line-count limitations](#ai-line-count-limitations) for test results and known differences.
+
 ---
 
 ## Quick start
@@ -113,7 +115,9 @@ WakaTime calculates AI and human line-change attribution from the session transc
 
 - **Verified on Oh-My-Pi 19.8.11 with wakatime-cli 2.28.5:** a successful `edit` that adds 10 lines to an existing file produces an AI line-change count of 10. The CLI includes this count in the activity sent to WakaTime.
 - **Known upstream limitation:** creating a new file with Oh-My-Pi's `write` tool can record AI coding activity, token usage, file attribution, and total file lines without recording AI line changes. This also occurs with waka-pi 1.0.7; upgrading waka-pi alone does not fix it. A dashboard may therefore show zero AI lines even though AI activity was tracked. Follow [wakatime-cli #1699](https://github.com/wakatime/wakatime-cli/issues/1699) for the upstream report.
-- Line-count behavior depends on the host and the installed wakatime-cli version. The equivalent Pi host behavior and human line attribution have not been verified for this release.
+- **Verified on Linux with Pi 1.11.0, waka-pi 1.0.8, and wakatime-cli 2.28.5:** an isolated [GitHub Actions integration test](https://github.com/mbayue/waka-pi/actions/runs/51624879961) used the published npm package, a synthetic model endpoint, and a local WakaTime-compatible receiver. Automatic sync delivered three accepted heartbeats. An existing-file `edit` adding 10 lines recorded 10 AI line changes; a new-file `write` with 11 physical lines and a trailing newline recorded 12 AI line changes. The full 360 input and 36 output synthetic tokens were delivered. No real WakaTime account was used in this test.
+- **Pi new-file count discrepancy:** the [upstream Pi parser](https://github.com/wakatime/wakatime-cli/blob/v2.28.5/pkg/ai/pi.go) derives new-file line changes from tool input content, using a newline-count-plus-one helper. This can count a trailing newline as an additional line; it is distinct from Oh-My-Pi's missing new-file line counts.
+- Line-count behavior depends on the host and installed wakatime-cli version. Human line attribution, macOS end-to-end delivery, and other host/version combinations have not been independently verified.
 
 ---
 
